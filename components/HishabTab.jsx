@@ -13,6 +13,14 @@ const subscribeToPortalRoot = () => () => {};
 const getPortalRoot = () => document.body;
 const getServerPortalRoot = () => null;
 
+function getLocalDate(value) {
+  const date = new Date(value);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export default function HishabTab() {
   const [customers, setCustomers] = useState([]);
   const [stock, setStock] = useState([]);
@@ -26,9 +34,9 @@ export default function HishabTab() {
   const [itemUnit, setItemUnit] = useState('set');
   const [given, setGiven] = useState('');
   const [price, setPrice] = useState('');
-  const [activeRemainingItem, setActiveRemainingItem] = useState(null);
-  const [remainingInput, setRemainingInput] = useState('');
-  const [savingRemaining, setSavingRemaining] = useState(false);
+  const [remainingDrafts, setRemainingDrafts] = useState({});
+  const [savingRemainingId, setSavingRemainingId] = useState(null);
+  const [selectedDate, setSelectedDate] = useState('');
   const [billItems, setBillItems] = useState(null);
   const [billCustomer, setBillCustomer] = useState(null);
   const portalRoot = useSyncExternalStore(
@@ -113,16 +121,30 @@ export default function HishabTab() {
     }
   }
 
-  async function updateRemaining(id, raw) {
+  async function updateRemaining(item, raw) {
     const val = raw === '' ? null : Number(raw);
-    if (val !== null && (!Number.isFinite(val) || val < 0 || val > activeRemainingItem.given)) {
-      alert(`Enter a quantity from 0 to ${activeRemainingItem.given}.`);
+    if (val !== null && (!Number.isFinite(val) || val < 0 || val > item.given)) {
+      alert(`Enter a quantity from 0 to ${item.given}.`);
+      setRemainingDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item._id];
+        return next;
+      });
       return;
     }
 
-    setSavingRemaining(true);
+    if (val === item.remaining || (val === null && item.remaining == null)) {
+      setRemainingDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item._id];
+        return next;
+      });
+      return;
+    }
+
+    setSavingRemainingId(item._id);
     try {
-      const res = await fetch(`/api/stock/${id}`, {
+      const res = await fetch(`/api/stock/${item._id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ remaining: val }),
@@ -132,12 +154,21 @@ export default function HishabTab() {
         throw new Error(result.error || 'Failed to save remaining quantity');
       }
       const updated = await res.json();
-      setStock((prev) => prev.map((s) => (s._id === id ? updated : s)));
-      setActiveRemainingItem(null);
+      setStock((prev) => prev.map((s) => (s._id === item._id ? updated : s)));
+      setRemainingDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item._id];
+        return next;
+      });
     } catch (error) {
+      setRemainingDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item._id];
+        return next;
+      });
       alert(error.message);
     } finally {
-      setSavingRemaining(false);
+      setSavingRemainingId(null);
     }
   }
 
@@ -178,7 +209,7 @@ export default function HishabTab() {
 
   function billSold() {
     if (!selectedCustomer) return alert('Select a customer to prepare their bill.');
-    const soldItems = customerStock.filter((s) => {
+    const soldItems = dateFilteredStock.filter((s) => {
       const sold = s.remaining == null ? 0 : Math.max(0, s.given - s.remaining);
       return sold > 0;
     });
@@ -254,25 +285,30 @@ export default function HishabTab() {
           : item.person.toLowerCase() === selectedCustomer.name.toLowerCase()
       )
     : stock;
-  const filtered = customerStock.filter(
+  const dateFilteredStock = selectedDate
+    ? customerStock.filter(
+        (item) => item.createdAt && getLocalDate(item.createdAt) === selectedDate
+      )
+    : customerStock;
+  const filtered = dateFilteredStock.filter(
     (s) =>
       !search ||
         s.person.toLowerCase().includes(search.toLowerCase()) ||
         s.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const totalGiven = customerStock.reduce((a, s) => a + s.given, 0);
-  const totalRemaining = customerStock.reduce((a, s) => a + (s.remaining ?? 0), 0);
-  const totalSold = customerStock.reduce((a, s) => {
+  const totalGiven = dateFilteredStock.reduce((a, s) => a + s.given, 0);
+  const totalRemaining = dateFilteredStock.reduce((a, s) => a + (s.remaining ?? 0), 0);
+  const totalSold = dateFilteredStock.reduce((a, s) => {
     const sold = s.remaining == null ? 0 : Math.max(0, s.given - s.remaining);
     return a + sold;
   }, 0);
-  const soldValue = customerStock.reduce((a, s) => {
+  const soldValue = dateFilteredStock.reduce((a, s) => {
     const sold = s.remaining == null ? 0 : Math.max(0, s.given - s.remaining);
     return a + sold * s.price;
   }, 0);
 
-  const remainItems = customerStock.filter((s) => s.remaining != null && s.remaining > 0);
+  const remainItems = dateFilteredStock.filter((s) => s.remaining != null && s.remaining > 0);
 
   if (loading) {
     return <div className="text-center py-12 text-[#6b7a99] text-sm">Loading…</div>;
@@ -294,6 +330,24 @@ export default function HishabTab() {
           {selectedCustomer
             ? `Showing Hishab details for ${selectedCustomer.name}${selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : ''}`
             : 'Select a customer to see their items and prepare their bill.'}
+        </div>
+      </div>
+
+      <div className="bg-[#101828] border border-[#1e2c47] rounded-2xl p-4 mb-3.5">
+        <label className="field-label" htmlFor="hishab-entry-date">Filter by entry date</label>
+        <div className="flex gap-2">
+          <input
+            id="hishab-entry-date"
+            className="field-input"
+            type="date"
+            value={selectedDate}
+            onChange={(event) => setSelectedDate(event.target.value)}
+          />
+          {selectedDate && (
+            <button type="button" className="btn btn-soft whitespace-nowrap" onClick={() => setSelectedDate('')}>
+              All dates
+            </button>
+          )}
         </div>
       </div>
 
@@ -411,7 +465,11 @@ export default function HishabTab() {
             <div className="space-y-2.5 max-h-[520px] overflow-y-auto">
               {filtered.length === 0 ? (
                 <div className="text-center py-8 text-xs italic text-[#6b7a99]">
-                  {stock.length === 0 ? 'No entries yet.' : 'No entries match your search.'}
+                  {dateFilteredStock.length === 0
+                    ? selectedDate
+                      ? 'No entries for this date.'
+                      : 'No entries yet.'
+                    : 'No entries match your search.'}
                 </div>
               ) : (
                 filtered.map((item) => {
@@ -451,16 +509,25 @@ export default function HishabTab() {
                         </div>
                         <div className="bg-black border-[1.5px] border-[#f59e0b] rounded-lg p-1.5 text-center">
                           <div className="text-[9px] font-bold uppercase text-[#f59e0b] mb-0.5">Remaining</div>
-                          <button
-                            type="button"
-                            className="w-full text-[#f59e0b] text-center text-base font-extrabold outline-none p-0.5"
-                            onClick={() => {
-                              setActiveRemainingItem(item);
-                              setRemainingInput(item.remaining == null ? '' : String(item.remaining));
-                            }}
-                          >
-                            {item.remaining ?? 'Set'}
-                          </button>
+                          <input
+                            type="number"
+                            className="w-full bg-black border-none text-[#f59e0b] text-center text-base font-extrabold outline-none p-0.5"
+                            min="0"
+                            max={item.given}
+                            value={remainingDrafts[item._id] ?? item.remaining ?? ''}
+                            placeholder="Set"
+                            disabled={savingRemainingId === item._id}
+                            onChange={(event) =>
+                              setRemainingDrafts((prev) => ({
+                                ...prev,
+                                [item._id]: event.target.value,
+                              }))
+                            }
+                            onBlur={(event) => updateRemaining(item, event.target.value)}
+                          />
+                          {savingRemainingId === item._id && (
+                            <div className="text-[9px] text-[#6b7a99]">Saving…</div>
+                          )}
                         </div>
                         <div className="bg-[#0d1628] border border-[#1e2c47] rounded-lg p-2 text-center">
                           <div className="text-[9px] font-bold uppercase text-[#6b7a99] mb-1">Sold</div>
@@ -491,61 +558,6 @@ export default function HishabTab() {
             <button className="btn btn-wa w-full mt-2" onClick={billSold} disabled={!selectedCustomer}>
               <i className="fas fa-file-invoice" /> Prepare {selectedCustomer ? `${selectedCustomer.name}'s` : 'Customer'} Hishab Bill
             </button>
-            {portalRoot && activeRemainingItem && createPortal(
-              <div
-                className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4"
-                role="presentation"
-                onMouseDown={(event) => {
-                  if (event.target === event.currentTarget && !savingRemaining) {
-                    setActiveRemainingItem(null);
-                  }
-                }}
-              >
-                <div
-                  className="w-full max-w-sm bg-[#101828] border border-[#1e2c47] rounded-2xl p-5 shadow-2xl"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="remaining-dialog-title"
-                >
-                  <h2 id="remaining-dialog-title" className="text-base font-extrabold mb-1">Update remaining items</h2>
-                  <p className="text-xs text-[#6b7a99] mb-4">
-                    {activeRemainingItem.person} · {activeRemainingItem.name} · Given {activeRemainingItem.given} {activeRemainingItem.unit}
-                  </p>
-                  <label className="field-label" htmlFor="remaining-quantity">Remaining quantity</label>
-                  <input
-                    id="remaining-quantity"
-                    className="field-input mb-4"
-                    type="number"
-                    min="0"
-                    max={activeRemainingItem.given}
-                    value={remainingInput}
-                    onChange={(event) => setRemainingInput(event.target.value)}
-                    placeholder="Enter quantity left"
-                    autoFocus
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      className="btn btn-soft flex-1"
-                      onClick={() => setActiveRemainingItem(null)}
-                      disabled={savingRemaining}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary flex-1"
-                      onClick={() => updateRemaining(activeRemainingItem._id, remainingInput)}
-                      disabled={savingRemaining}
-                    >
-                      {savingRemaining ? 'Saving…' : 'Save quantity'}
-                    </button>
-                  </div>
-                </div>
-              </div>,
-              portalRoot
-            )}
-
             {portalRoot && billItems && createPortal(
               <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4">
                 <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-[#101828] border border-[#1e2c47] rounded-2xl p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="hishab-bill-title">
