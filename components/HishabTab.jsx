@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 
 const ITEM_UNITS = {
   'Aligarh Locks': 'set',
@@ -8,6 +9,9 @@ const ITEM_UNITS = {
   Socks: 'dozen',
 };
 const ITEMS = ['Aligarh Locks', 'China Locks', 'Torch', 'Socks', 'Other'];
+const subscribeToPortalRoot = () => () => {};
+const getPortalRoot = () => document.body;
+const getServerPortalRoot = () => null;
 
 export default function HishabTab() {
   const [customers, setCustomers] = useState([]);
@@ -27,6 +31,11 @@ export default function HishabTab() {
   const [savingRemaining, setSavingRemaining] = useState(false);
   const [billItems, setBillItems] = useState(null);
   const [billCustomer, setBillCustomer] = useState(null);
+  const portalRoot = useSyncExternalStore(
+    subscribeToPortalRoot,
+    getPortalRoot,
+    getServerPortalRoot
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -133,10 +142,17 @@ export default function HishabTab() {
   }
 
   async function deleteStock(id) {
-    if (!confirm('Delete this entry?')) return;
-    const res = await fetch(`/api/stock/${id}`, { method: 'DELETE' });
-    if (!res.ok) return alert('Failed to delete this entry');
-    setStock((prev) => prev.filter((s) => s._id !== id));
+    if (!confirm('Permanently delete this item from Hishab and the database?')) return;
+    try {
+      const res = await fetch(`/api/stock/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const result = await res.json();
+        throw new Error(result.error || 'Failed to delete this entry');
+      }
+      setStock((prev) => prev.filter((s) => s._id !== id));
+    } catch (error) {
+      alert(error.message);
+    }
   }
 
   async function resetAll() {
@@ -401,6 +417,12 @@ export default function HishabTab() {
                 filtered.map((item) => {
                   const entered = item.remaining != null;
                   const sold = entered ? Math.max(0, item.given - item.remaining) : 0;
+                  const enteredAt = item.createdAt
+                    ? new Date(item.createdAt).toLocaleString('en-IN', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })
+                    : 'Date unavailable';
                   return (
                     <div key={item._id} className="bg-[#16203a] border border-[#1e2c47] rounded-xl p-3">
                       <div className="flex justify-between items-start mb-2">
@@ -411,6 +433,9 @@ export default function HishabTab() {
                           </div>
                           <div className="text-sm font-extrabold">{item.name}</div>
                           <div className="text-[10px] text-[#6b7a99] mt-0.5">Unit: {item.unit}</div>
+                          <div className="text-[10px] text-[#6b7a99] mt-0.5">
+                            <i className="far fa-clock mr-1" />Given: {enteredAt}
+                          </div>
                         </div>
                         <button
                           className="w-[30px] h-[30px] rounded-lg bg-[rgba(239,68,68,0.1)] border border-[rgba(239,68,68,0.25)] text-[#fca5a5] text-xs"
@@ -466,7 +491,7 @@ export default function HishabTab() {
             <button className="btn btn-wa w-full mt-2" onClick={billSold} disabled={!selectedCustomer}>
               <i className="fas fa-file-invoice" /> Prepare {selectedCustomer ? `${selectedCustomer.name}'s` : 'Customer'} Hishab Bill
             </button>
-            {activeRemainingItem && (
+            {portalRoot && activeRemainingItem && createPortal(
               <div
                 className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4"
                 role="presentation"
@@ -517,10 +542,11 @@ export default function HishabTab() {
                     </button>
                   </div>
                 </div>
-              </div>
+              </div>,
+              portalRoot
             )}
 
-            {billItems && (
+            {portalRoot && billItems && createPortal(
               <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4">
                 <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-[#101828] border border-[#1e2c47] rounded-2xl p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="hishab-bill-title">
                   <h2 id="hishab-bill-title" className="text-lg font-extrabold">Hishab bill · {billCustomer?.name}</h2>
@@ -544,7 +570,8 @@ export default function HishabTab() {
                     </button>
                   </div>
                 </div>
-              </div>
+              </div>,
+              portalRoot
             )}
           </div>
 

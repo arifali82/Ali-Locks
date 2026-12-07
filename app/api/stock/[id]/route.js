@@ -42,7 +42,10 @@ export async function DELETE(_req, { params }) {
   try {
     await connectDB();
     const { id } = await params;
-    await Stock.findByIdAndDelete(id);
+    const item = await Stock.findByIdAndDelete(id);
+    if (!item) {
+      return NextResponse.json({ error: 'Stock item not found' }, { status: 404 });
+    }
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });
