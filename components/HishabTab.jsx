@@ -9,7 +9,7 @@ const ITEM_UNITS = {
 };
 const ITEMS = ['Aligarh Locks', 'China Locks', 'Torch', 'Socks', 'Other'];
 
-export default function HishabTab({ onBillSold }) {
+export default function HishabTab() {
   const [customers, setCustomers] = useState([]);
   const [stock, setStock] = useState([]);
   const [search, setSearch] = useState('');
@@ -22,6 +22,11 @@ export default function HishabTab({ onBillSold }) {
   const [itemUnit, setItemUnit] = useState('set');
   const [given, setGiven] = useState('');
   const [price, setPrice] = useState('');
+  const [activeRemainingItem, setActiveRemainingItem] = useState(null);
+  const [remainingInput, setRemainingInput] = useState('');
+  const [savingRemaining, setSavingRemaining] = useState(false);
+  const [billItems, setBillItems] = useState(null);
+  const [billCustomer, setBillCustomer] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,6 +38,7 @@ export default function HishabTab({ onBillSold }) {
         if (cancelled) return;
         setCustomers(Array.isArray(customerData) ? customerData : []);
         setStock(Array.isArray(stockData) ? stockData : []);
+        setPersonId((current) => current || customerData[0]?._id || '');
       })
       .catch((error) => console.error(error))
       .finally(() => {
@@ -79,6 +85,7 @@ export default function HishabTab({ onBillSold }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        customerId: person._id,
         person: person.name,
         name: itemName.trim(),
         unit: itemUnit,
@@ -99,70 +106,157 @@ export default function HishabTab({ onBillSold }) {
 
   async function updateRemaining(id, raw) {
     const val = raw === '' ? null : Number(raw);
-    const res = await fetch(`/api/stock/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ remaining: val }),
-    });
-    if (res.ok) {
+    if (val !== null && (!Number.isFinite(val) || val < 0 || val > activeRemainingItem.given)) {
+      alert(`Enter a quantity from 0 to ${activeRemainingItem.given}.`);
+      return;
+    }
+
+    setSavingRemaining(true);
+    try {
+      const res = await fetch(`/api/stock/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ remaining: val }),
+      });
+      if (!res.ok) {
+        const result = await res.json();
+        throw new Error(result.error || 'Failed to save remaining quantity');
+      }
       const updated = await res.json();
       setStock((prev) => prev.map((s) => (s._id === id ? updated : s)));
+      setActiveRemainingItem(null);
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setSavingRemaining(false);
     }
   }
 
   async function deleteStock(id) {
     if (!confirm('Delete this entry?')) return;
-    await fetch(`/api/stock/${id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/stock/${id}`, { method: 'DELETE' });
+    if (!res.ok) return alert('Failed to delete this entry');
     setStock((prev) => prev.filter((s) => s._id !== id));
   }
 
   async function resetAll() {
-    if (!confirm('Clear all stock entries?')) return;
-    await fetch('/api/stock', { method: 'DELETE' });
-    setStock([]);
+    const prompt = selectedCustomer
+      ? `Clear all Hishab entries for ${selectedCustomer.name}?`
+      : 'Clear all stock entries for every customer?';
+    if (!confirm(prompt)) return;
+    const query = selectedCustomer
+      ? `?customerId=${encodeURIComponent(selectedCustomer._id)}`
+      : '';
+    const res = await fetch(`/api/stock${query}`, { method: 'DELETE' });
+    if (!res.ok) return alert('Failed to clear stock entries');
+    setStock((prev) =>
+      selectedCustomer
+        ? prev.filter((item) =>
+            item.customerId
+              ? item.customerId !== selectedCustomer._id
+              : item.person.toLowerCase() !== selectedCustomer.name.toLowerCase()
+          )
+        : []
+    );
   }
 
   function billSold() {
-    const soldItems = stock.filter((s) => {
+    if (!selectedCustomer) return alert('Select a customer to prepare their bill.');
+    const soldItems = customerStock.filter((s) => {
       const sold = s.remaining == null ? 0 : Math.max(0, s.given - s.remaining);
       return sold > 0;
     });
     if (!soldItems.length)
       return alert('No sold items to bill. Enter remaining quantities first.');
 
-    const first = soldItems[0];
-    const seedItems = soldItems.map((s) => ({
+    setBillCustomer(selectedCustomer);
+    setBillItems(soldItems.map((s) => ({
       name: s.name,
       unit: s.unit,
       qty: Math.max(0, s.given - s.remaining),
       price: s.price,
-    }));
-
-    onBillSold({
-      customer: { name: first.person, phone: '', address: '' },
-      items: seedItems,
-    });
+    })));
   }
 
-  const filtered = stock.filter(
+  function downloadBillPDF() {
+    if (!billItems?.length) return;
+    if (!window.jspdf) return alert('PDF library is still loading. Please try again.');
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    const total = billItems.reduce((sum, item) => sum + item.qty * item.price, 0);
+    let y = 20;
+
+    doc.setFontSize(18);
+    doc.setFont(undefined, 'bold');
+    doc.text('Ali Locks - Hishab Bill', 14, y);
+    doc.setFontSize(10);
+    doc.setFont(undefined, 'normal');
+    y += 10;
+    doc.text(`Customer: ${billCustomer.name}`, 14, y);
+    y += 6;
+    if (billCustomer.phone) {
+      doc.text(`Phone: ${billCustomer.phone}`, 14, y);
+      y += 6;
+    }
+    doc.text(`Date: ${new Date().toLocaleDateString('en-IN')}`, 14, y);
+    y += 10;
+
+    doc.setFont(undefined, 'bold');
+    doc.text('Item', 14, y);
+    doc.text('Qty', 105, y);
+    doc.text('Price', 132, y);
+    doc.text('Total', 170, y);
+    doc.setFont(undefined, 'normal');
+    y += 7;
+
+    billItems.forEach((item) => {
+      if (y > 270) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.text(String(item.name).slice(0, 38), 14, y);
+      doc.text(`${item.qty} ${item.unit}`, 105, y);
+      doc.text(`Rs. ${item.price.toFixed(2)}`, 132, y);
+      doc.text(`Rs. ${(item.qty * item.price).toFixed(2)}`, 170, y);
+      y += 7;
+    });
+
+    y += 3;
+    doc.line(14, y, 196, y);
+    y += 8;
+    doc.setFont(undefined, 'bold');
+    doc.text(`Total: Rs. ${total.toFixed(2)}`, 14, y);
+    const safeName = billCustomer.name.replace(/[^a-z0-9]+/gi, '-');
+    doc.save(`Hishab-${safeName}-${Date.now()}.pdf`);
+  }
+
+  const selectedCustomer = customers.find((c) => c._id === personId);
+  const customerStock = selectedCustomer
+    ? stock.filter((item) =>
+        item.customerId
+          ? item.customerId === selectedCustomer._id
+          : item.person.toLowerCase() === selectedCustomer.name.toLowerCase()
+      )
+    : stock;
+  const filtered = customerStock.filter(
     (s) =>
       !search ||
-      s.person.toLowerCase().includes(search.toLowerCase()) ||
-      s.name.toLowerCase().includes(search.toLowerCase())
+        s.person.toLowerCase().includes(search.toLowerCase()) ||
+        s.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const totalGiven = stock.reduce((a, s) => a + s.given, 0);
-  const totalRemaining = stock.reduce((a, s) => a + (s.remaining ?? 0), 0);
-  const totalSold = stock.reduce((a, s) => {
+  const totalGiven = customerStock.reduce((a, s) => a + s.given, 0);
+  const totalRemaining = customerStock.reduce((a, s) => a + (s.remaining ?? 0), 0);
+  const totalSold = customerStock.reduce((a, s) => {
     const sold = s.remaining == null ? 0 : Math.max(0, s.given - s.remaining);
     return a + sold;
   }, 0);
-  const soldValue = stock.reduce((a, s) => {
+  const soldValue = customerStock.reduce((a, s) => {
     const sold = s.remaining == null ? 0 : Math.max(0, s.given - s.remaining);
     return a + sold * s.price;
   }, 0);
 
-  const remainItems = stock.filter((s) => s.remaining != null && s.remaining > 0);
+  const remainItems = customerStock.filter((s) => s.remaining != null && s.remaining > 0);
 
   if (loading) {
     return <div className="text-center py-12 text-[#6b7a99] text-sm">Loading…</div>;
@@ -170,6 +264,23 @@ export default function HishabTab({ onBillSold }) {
 
   return (
     <div>
+      <div className="bg-[#101828] border border-[#1e2c47] rounded-2xl p-4 mb-3.5">
+        <label className="field-label">Customer ledger</label>
+        <select className="field-input" value={personId} onChange={(e) => setPersonId(e.target.value)}>
+          <option value="">All customers</option>
+          {customers.map((c) => (
+            <option key={c._id} value={c._id}>
+              {c.name}{c.phone ? ` · ${c.phone}` : ''}
+            </option>
+          ))}
+        </select>
+        <div className="text-[11px] text-[#6b7a99] mt-2">
+          {selectedCustomer
+            ? `Showing Hishab details for ${selectedCustomer.name}${selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : ''}`
+            : 'Select a customer to see their items and prepare their bill.'}
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-3.5">
         {[
           { label: 'Given', val: totalGiven, icon: 'fa-hand-holding', color: 'from-[#7c3aed] to-[#a78bfa]' },
@@ -204,7 +315,7 @@ export default function HishabTab({ onBillSold }) {
           ) : (
             remainItems.map((r) => (
               <div key={r._id} className="bg-black/25 border border-[rgba(245,158,11,0.25)] px-2.5 py-1.5 rounded-[10px] text-[11.5px] font-semibold flex items-center gap-1">
-                <span className="text-[#b6c2d9]">{r.name} ({r.person})</span>
+                <span className="text-[#b6c2d9]">{r.name}{selectedCustomer ? '' : ` (${r.person})`}</span>
                 <span className="bg-[#f59e0b] text-black px-2 rounded font-extrabold">{r.remaining} {r.unit}</span>
               </div>
             ))
@@ -237,17 +348,6 @@ export default function HishabTab({ onBillSold }) {
               <i className="fas fa-truck-fast w-6 h-6 rounded-lg bg-[rgba(139,92,246,0.14)] text-[#a78bfa] flex items-center justify-center text-[11px]" />
               Step 2 · Give Items
             </h3>
-            <div className="mb-2.5">
-              <label className="field-label">Select customer</label>
-              <select className="field-input" value={personId} onChange={(e) => setPersonId(e.target.value)}>
-                <option value="">— Select customer —</option>
-                {customers.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.name}{c.phone ? ` · ${c.phone}` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="mb-2.5">
               <label className="field-label">Item name</label>
               <input className="field-input" value={itemName} onChange={(e) => changeItemName(e.target.value)} placeholder="Tap a chip or type item name" />
@@ -326,25 +426,16 @@ export default function HishabTab({ onBillSold }) {
                         </div>
                         <div className="bg-black border-[1.5px] border-[#f59e0b] rounded-lg p-1.5 text-center">
                           <div className="text-[9px] font-bold uppercase text-[#f59e0b] mb-0.5">Remaining</div>
-                          <input
-                            type="number"
-                            className="w-full bg-black border-none text-[#f59e0b] text-center text-base font-extrabold outline-none p-0.5"
-                            value={item.remaining ?? ''}
-                            placeholder="—"
-                            min="0"
-                            max={item.given}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setStock((prev) =>
-                                prev.map((s) =>
-                                  s._id === item._id
-                                    ? { ...s, remaining: val === '' ? null : Number(val) }
-                                    : s
-                                )
-                              );
+                          <button
+                            type="button"
+                            className="w-full text-[#f59e0b] text-center text-base font-extrabold outline-none p-0.5"
+                            onClick={() => {
+                              setActiveRemainingItem(item);
+                              setRemainingInput(item.remaining == null ? '' : String(item.remaining));
                             }}
-                            onBlur={(e) => updateRemaining(item._id, e.target.value)}
-                          />
+                          >
+                            {item.remaining ?? 'Set'}
+                          </button>
                         </div>
                         <div className="bg-[#0d1628] border border-[#1e2c47] rounded-lg p-2 text-center">
                           <div className="text-[9px] font-bold uppercase text-[#6b7a99] mb-1">Sold</div>
@@ -369,12 +460,92 @@ export default function HishabTab({ onBillSold }) {
 
             <div className="flex gap-2 mt-3.5">
               <button className="btn btn-soft flex-1 text-xs" onClick={resetAll}>
-                <i className="fas fa-trash" /> Clear All
-              </button>
+                <i className="fas fa-trash" /> {selectedCustomer ? 'Clear Customer' : 'Clear All'}
+                </button>
             </div>
-            <button className="btn btn-wa w-full mt-2" onClick={billSold}>
-              <i className="fas fa-file-invoice" /> Bill Sold Items
+            <button className="btn btn-wa w-full mt-2" onClick={billSold} disabled={!selectedCustomer}>
+              <i className="fas fa-file-invoice" /> Prepare {selectedCustomer ? `${selectedCustomer.name}'s` : 'Customer'} Hishab Bill
             </button>
+            {activeRemainingItem && (
+              <div
+                className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4"
+                role="presentation"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget && !savingRemaining) {
+                    setActiveRemainingItem(null);
+                  }
+                }}
+              >
+                <div
+                  className="w-full max-w-sm bg-[#101828] border border-[#1e2c47] rounded-2xl p-5 shadow-2xl"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="remaining-dialog-title"
+                >
+                  <h2 id="remaining-dialog-title" className="text-base font-extrabold mb-1">Update remaining items</h2>
+                  <p className="text-xs text-[#6b7a99] mb-4">
+                    {activeRemainingItem.person} · {activeRemainingItem.name} · Given {activeRemainingItem.given} {activeRemainingItem.unit}
+                  </p>
+                  <label className="field-label" htmlFor="remaining-quantity">Remaining quantity</label>
+                  <input
+                    id="remaining-quantity"
+                    className="field-input mb-4"
+                    type="number"
+                    min="0"
+                    max={activeRemainingItem.given}
+                    value={remainingInput}
+                    onChange={(event) => setRemainingInput(event.target.value)}
+                    placeholder="Enter quantity left"
+                    autoFocus
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-soft flex-1"
+                      onClick={() => setActiveRemainingItem(null)}
+                      disabled={savingRemaining}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary flex-1"
+                      onClick={() => updateRemaining(activeRemainingItem._id, remainingInput)}
+                      disabled={savingRemaining}
+                    >
+                      {savingRemaining ? 'Saving…' : 'Save quantity'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {billItems && (
+              <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4">
+                <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-[#101828] border border-[#1e2c47] rounded-2xl p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="hishab-bill-title">
+                  <h2 id="hishab-bill-title" className="text-lg font-extrabold">Hishab bill · {billCustomer?.name}</h2>
+                  <p className="text-xs text-[#6b7a99] mt-1 mb-4">This bill is separate from invoices and will not be added to invoice history.</p>
+                  <div className="space-y-2">
+                    {billItems.map((item, index) => (
+                      <div key={`${item.name}-${index}`} className="flex justify-between gap-3 bg-[#16203a] border border-[#1e2c47] rounded-lg p-3 text-sm">
+                        <span>{item.name} · {item.qty} {item.unit} × ₹{item.price.toFixed(2)}</span>
+                        <strong className="whitespace-nowrap">₹{(item.qty * item.price).toFixed(2)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-between text-base font-extrabold mt-4 pt-3 border-t border-[#1e2c47]">
+                    <span>Total</span>
+                    <span>₹{billItems.reduce((sum, item) => sum + item.qty * item.price, 0).toFixed(2)}</span>
+                  </div>
+                  <div className="flex gap-2 mt-4">
+                    <button type="button" className="btn btn-soft flex-1" onClick={() => { setBillItems(null); setBillCustomer(null); }}>Close</button>
+                    <button type="button" className="btn btn-primary flex-1" onClick={downloadBillPDF}>
+                      <i className="fas fa-file-pdf" /> Download Hishab PDF
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="bg-[#101828] border border-[#1e2c47] rounded-2xl p-4">

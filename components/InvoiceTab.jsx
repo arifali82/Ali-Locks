@@ -9,14 +9,12 @@ const ITEM_UNITS = {
 };
 const ITEMS = ['Aligarh Locks', 'China Locks', 'Torch', 'Socks', 'Other'];
 
-export default function InvoiceTab({ seed }) {
+export default function InvoiceTab() {
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [date, setDate] = useState('');
-  const [customer, setCustomer] = useState(
-    () => seed?.customer || { name: '', phone: '', address: '' }
-  );
+  const [customer, setCustomer] = useState({ name: '', phone: '', address: '' });
   const [paymentMode, setPaymentMode] = useState('Cash');
-  const [items, setItems] = useState(() => seed?.items || []);
+  const [items, setItems] = useState([]);
   const [iName, setIName] = useState('');
   const [iUnit, setIUnit] = useState('set');
   const [iQty, setIQty] = useState('');
@@ -278,7 +276,7 @@ export default function InvoiceTab({ seed }) {
               <i className="fas fa-receipt text-3xl text-[#a78bfa] opacity-50 mb-2 block" />
               No items yet.
               <br />
-              Add items manually or bill sold items from Hishab.
+              Add items above to create an invoice.
             </div>
           ) : (
             <div className="space-y-1.5">

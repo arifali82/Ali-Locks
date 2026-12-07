@@ -8,16 +8,27 @@ export const dynamic = 'force-dynamic';
 export async function PATCH(req, { params }) {
   try {
     await connectDB();
-    const { id } = params;
+    const { id } = await params;
     const body = await req.json();
 
     if (body.remaining !== undefined) {
-      const update = {
-        remaining: body.remaining === null ? null : Number(body.remaining),
-      };
-      const item = await Stock.findByIdAndUpdate(id, update, {
-        new: true,
-      }).lean();
+      const item = await Stock.findById(id);
+      if (!item) {
+        return NextResponse.json({ error: 'Stock item not found' }, { status: 404 });
+      }
+      const remaining =
+        body.remaining === null ? null : Number(body.remaining);
+      if (
+        remaining !== null &&
+        (!Number.isFinite(remaining) || remaining < 0 || remaining > item.given)
+      ) {
+        return NextResponse.json(
+          { error: 'Remaining quantity must be between 0 and the given quantity' },
+          { status: 400 }
+        );
+      }
+      item.remaining = remaining;
+      await item.save();
       return NextResponse.json(item);
     }
 
@@ -30,7 +41,8 @@ export async function PATCH(req, { params }) {
 export async function DELETE(_req, { params }) {
   try {
     await connectDB();
-    await Stock.findByIdAndDelete(params.id);
+    const { id } = await params;
+    await Stock.findByIdAndDelete(id);
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });

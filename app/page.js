@@ -9,8 +9,15 @@ import TabBar from '@/components/TabBar';
 
 export default function Page() {
   const [tab, setTab] = useState('stock');
-  const [invoiceSeed, setInvoiceSeed] = useState(null);
+  const [visitedTabs, setVisitedTabs] = useState(['stock']);
   const router = useRouter();
+
+  function changeTab(nextTab) {
+    setVisitedTabs((prev) =>
+      prev.includes(nextTab) ? prev : [...prev, nextTab]
+    );
+    setTab(nextTab);
+  }
 
   async function logout() {
     if (!confirm('Log out?')) return;
@@ -41,27 +48,31 @@ export default function Page() {
         </button>
       </header>
 
-      {tab === 'stock' && (
-        <HishabTab
-          onBillSold={(seed) => {
-            setInvoiceSeed(seed);
-            setTab('invoice');
-          }}
-        />
+      {visitedTabs.includes('stock') && (
+        <div hidden={tab !== 'stock'}>
+          <HishabTab />
+        </div>
       )}
-      {tab === 'invoice' && (
-        <InvoiceTab seed={invoiceSeed} />
+      {visitedTabs.includes('invoice') && (
+        <div hidden={tab !== 'invoice'}>
+          <InvoiceTab />
+        </div>
       )}
-      {tab === 'reports' && <ReportsTab />}
-      {tab === 'history' && <HistoryTab />}
+      {visitedTabs.includes('reports') && (
+        <div hidden={tab !== 'reports'}>
+          <ReportsTab />
+        </div>
+      )}
+      {visitedTabs.includes('history') && (
+        <div hidden={tab !== 'history'}>
+          <HistoryTab />
+        </div>
+      )}
 
       <div id="print-area" className="hidden print:block" />
       <TabBar
         active={tab}
-        onChange={(nextTab) => {
-          if (nextTab !== 'invoice') setInvoiceSeed(null);
-          setTab(nextTab);
-        }}
+        onChange={changeTab}
       />
     </div>
   );

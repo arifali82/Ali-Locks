@@ -2,6 +2,10 @@
 
 Ali Locks is a shop billing and inventory dashboard built with Next.js, MongoDB, and Tailwind CSS.
 
+The Hishab ledger tracks stock separately for each customer. Record remaining quantities from the
+ledger popup and prepare a customer-specific sold-items bill PDF. Hishab bills do not create or
+modify invoices; invoices are managed independently in the Invoice tab.
+
 ## Requirements
 
 - Node.js 20.9 or later
